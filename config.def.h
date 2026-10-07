@@ -44,6 +44,7 @@ static const Rule rules[] = {
     { "pcmanfm",          NULL,         0,          1,           -1 },
     { "lxappearance",     NULL,         0,          1,           -1 },
     { "ranger",           NULL,         0,          1,           -1 },
+    { "yazi",             NULL,         0,          1,           -1 },
     { "wiremix",          NULL,         0,          1,           -1 },
     /* default/example rule: can be changed but cannot be eliminated; at least one rule must exist */
 };
@@ -142,7 +143,8 @@ static const enum libinput_config_tap_button_map button_map = LIBINPUT_CONFIG_TA
 static const char *termcmd[]      = { TERMINAL, NULL };
 static const char *menucmd[]      = { "fuzzel", NULL };
 static const char *browser[]      = { "firefox", NULL };
-static const char *file_manager[] = { TERMINAL, "-w", "850x600", "-a", "ranger", "-e", "ranger", NULL };
+//static const char *file_manager[] = { TERMINAL, "-w", "850x600", "-a", "ranger", "-e", "ranger", NULL };
+static const char *file_manager[] = { TERMINAL, "-w", "850x600", "-a", "yazi", "-e", "yazi", NULL };
 static const char *powermenu[]    = { "fuzzel-powermenu", NULL };
 //static const char *network[]      = { "networkmanager_dmenu", "--config", "~/.config/networkmanager-dmenu/fuzzel.ini", NULL };
 //static const char *bluetooth[]    = { "DMENU_BLUETOOTH_LAUNCHER='fuzzel --dmenu --minimal-lines'", "dmenu-bluetooth", NULL };
@@ -157,7 +159,7 @@ static const Key keys[] = {
 	/* modifier                  key                  function          argument */
 	{ MODKEY,                    XKB_KEY_p,           spawn,            {.v = menucmd} },
 	{ MODKEY,                    XKB_KEY_Return,      spawn,            {.v = termcmd} },
-	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_s,           togglebar,        {0} },
+	//{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_s,           togglebar,        {0} },
 	{ MODKEY,                    XKB_KEY_j,           focusstack,       {.i = +1} },
 	{ MODKEY,                    XKB_KEY_k,           focusstack,       {.i = -1} },
 	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_j,           movestack,        {.i = +1} },
@@ -193,7 +195,9 @@ static const Key keys[] = {
     { MODKEY,                    XKB_KEY_x,           spawn,            {.v = powermenu } },
     { MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_n,           spawn,            SHCMD("networkmanager_dmenu --config ~/.config/networkmanager-dmenu/fuzzel.ini") },
     { MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_b,           spawn,            SHCMD("DMENU_BLUETOOTH_LAUNCHER='fuzzel --dmenu --minimal-lines' dmenu-bluetooth") },
-    { 0,                         XKB_KEY_Print,       spawn,            {.v = screenshot } },
+    { 0,                         XKB_KEY_Print,       spawn,            SHCMD("(grim - | tee /tmp/pic-full-\"$(date '+%y%m%d-%H%M-%S').png\" | wl-copy --type image/png) && notify-send -t 1000 \"Screenshot saved to /tmp\"") },
+	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_s,           spawn,            SHCMD("(grim -g \"$(slurp)\" - | tee /tmp/pic-selected-\"$(date '+%y%m%d-%H%M-%S').png\" | wl-copy --type image/png) && notify-send -t 1000 \"Screenshot saved to /tmp\"") },
+    //{ 0,                         XKB_KEY_Print,       spawn,            {.v = screenshot } },
     { MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_t,           spawn,            {.v = todo } },
     { MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_v,           spawn,            {.v = vpn } },
     { 0,                         XKB_KEY_XF86AudioRaiseVolume,      spawn,    SHCMD("volume-control up") },
