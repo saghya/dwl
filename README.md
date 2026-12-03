@@ -10,7 +10,7 @@ primarily in terms of functionality, and secondarily in terms of
 philosophy. Like [dwm], dwl is:
 
 - Easy to understand, hack on, and extend with patches
-- One C source file (or a very small number) configurable via `config.h`
+- One C source file configurable via `config.h`
 - Tied to as few external dependencies as possible
 
 ## Getting Started:
@@ -36,7 +36,9 @@ version of `wlroots` should target this branch.
 dwl has the following dependencies:
 - libinput
 - wayland
-- wlroots (compiled with the libinput backend)
+- wlroots 0.20 (compiled with the libinput backend)
+- pixman and fcft (built-in bar)
+- [SceneFX 0.5](https://github.com/wlrfx/scenefx/tree/0.5) (requires a DRM device for its GLES2 renderer)
 - xkbcommon
 - wayland-protocols (compile-time only)
 - pkg-config (compile-time only)
@@ -49,9 +51,7 @@ dwl has the following additional dependencies if XWayland support is enabled:
 
 Install these (and their `-devel` versions if your distro has separate
 development packages) and run `make`. If you wish to build against a released
-version of wlroots (*you probably do*), use a [release] or a [0.x branch]. If
-you want to use the unstable development `main` branch, you need to use the git
-version of [wlroots].
+version of wlroots, use the 0.20 series for this checkout.
 
 To enable XWayland, you should uncomment its flags in `config.mk`.
 
@@ -166,9 +166,6 @@ indiscriminately. We will try to keep the code as small as possible.
 Features under consideration (possibly as patches) are:
 
 - Protocols made trivial by wlroots
-- Implement the text-input and input-method protocols to support IME once ibus
-  implements input-method v2 (see https://github.com/ibus/ibus/pull/2256 and
-  https://codeberg.org/dwl/dwl/pulls/235)
 
 Feature *non-goals* for the main codebase include:
 
@@ -193,6 +190,10 @@ inspiration, and to the various contributors to the project, including:
   and for helping to keep the project running
 - Stivvo for output management and fullscreen support, and patch maintenance
 
+Also, thanks to our current lead developers:
+
+- @thanatos
+- @guidocella
 
 [wlroots]: https://gitlab.freedesktop.org/wlroots
 [dwm]: https://dwm.suckless.org/
