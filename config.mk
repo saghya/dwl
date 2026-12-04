@@ -26,8 +26,13 @@ WLR_LIBS = `$(PKG_CONFIG) --libs wlroots-0.20`
 
 # scenefx's headers are included with -isystem to hide their -Wpedantic warnings,
 # and after WLR_INCS so they don't override an alternative wlroots installation.
-FX_INCS = -isystem `$(PKG_CONFIG) --variable=includedir scenefx-0.5`/scenefx-0.5
-FX_LIBS = `$(PKG_CONFIG) --libs scenefx-0.5`
+FX_LOCAL = .deps/scenefx
+FX_PKG_CONFIG = PKG_CONFIG_PATH="$(FX_LOCAL)/lib/pkgconfig$${PKG_CONFIG_PATH:+:$$PKG_CONFIG_PATH}" $(PKG_CONFIG)
+FX_INCS = -isystem `$(FX_PKG_CONFIG) --variable=includedir scenefx-0.5`/scenefx-0.5
+FX_LIBS = `$(FX_PKG_CONFIG) --libs scenefx-0.5`
+# Resolve the checkout-local library without changing the environment.
+FX_LIBS += `if test -f "$(FX_LOCAL)/lib/pkgconfig/scenefx-0.5.pc"; then \
+	printf '%s\n' "-Wl,-rpath,$$($(FX_PKG_CONFIG) --variable=libdir scenefx-0.5)"; fi`
 
 XWAYLAND =
 XLIBS =

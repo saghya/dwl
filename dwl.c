@@ -340,6 +340,7 @@ static void commitlocksurface(struct wl_listener *listener, void *data);
 static void commitnotify(struct wl_listener *listener, void *data);
 static void commitpopup(struct wl_listener *listener, void *data);
 static int cornerradius(Client *c);
+static int decorated(Client *c);
 static void createdecoration(struct wl_listener *listener, void *data);
 static void createidleinhibitor(struct wl_listener *listener, void *data);
 static void createkeyboard(struct wlr_keyboard *keyboard);
@@ -672,6 +673,7 @@ applygeom(Client *c)
 	 * a hole for the content, so their rounded corners stay concentric. */
 	wlr_scene_node_set_position(&c->scene->node, c->geom.x, c->geom.y);
 	wlr_scene_node_set_position(&c->scene_surface->node, c->bw, c->bw);
+	wlr_scene_node_set_enabled(&c->border->node, c->bw != 0);
 	wlr_scene_rect_set_size(c->border, c->geom.width, c->geom.height);
 	wlr_scene_rect_set_corner_radius(c->border, outer);
 	wlr_scene_rect_set_clipped_region(c->border, (struct clipped_region){
@@ -736,6 +738,7 @@ void
 arrange(Monitor *m)
 {
 	Client *c;
+	const Layout *layout = m->lt[m->sellt];
 
 	if (!m->wlr_output->enabled)
 		return;
@@ -745,12 +748,16 @@ arrange(Monitor *m)
 			client_set_suspended(c, !VISIBLEON(c, m)
 					&& (!c->image_capture_source
 					|| wl_list_empty(&c->image_capture_source->resources)));
+		/* Refresh borders for windows that the layout won't resize. */
+		if (VISIBLEON(c, m) && (c->isfloating || !layout->arrange)
+				&& c->bw != (decorated(c) ? borderpx : 0))
+			resize(c, c->geom, 0);
 	}
 
-	strncpy(m->ltsymbol, m->lt[m->sellt]->symbol, LENGTH(m->ltsymbol));
+	strncpy(m->ltsymbol, layout->symbol, LENGTH(m->ltsymbol));
 
-	if (m->lt[m->sellt]->arrange)
-		m->lt[m->sellt]->arrange(m);
+	if (layout->arrange)
+		layout->arrange(m);
 
 	transactionschedule();
 }
@@ -1495,7 +1502,7 @@ commitpopup(struct wl_listener *listener, void *data)
 int
 cornerradius(Client *c)
 {
-	if (c->isfullscreen || (corner_radius_only_floating && !c->isfloating
+	if (!decorated(c) || (corner_radius_only_floating && !c->isfloating
 			&& c->mon && c->mon->lt[c->mon->sellt]->arrange))
 		return 0;
 	return corner_radius;
@@ -1893,6 +1900,13 @@ destroydecoration(struct wl_listener *listener, void *data)
 
 	wl_list_remove(&c->destroy_decoration.link);
 	wl_list_remove(&c->set_decoration_mode.link);
+}
+
+int
+decorated(Client *c)
+{
+	return !c->isfullscreen && (c->isfloating || !c->mon
+			|| c->mon->lt[c->mon->sellt]->arrange != monocle);
 }
 
 void
@@ -3152,6 +3166,7 @@ resize(Client *c, struct wlr_box geo, int interact)
 
 	bbox = interact ? &sgeom : &c->mon->w;
 
+	c->bw = decorated(c) ? borderpx : 0;
 	client_set_bounds(c, geo.width, geo.height);
 	c->geom = geo;
 	applybounds(c, bbox);
@@ -3298,7 +3313,6 @@ setfullscreen(Client *c, int fullscreen)
 	c->isfullscreen = fullscreen;
 	if (!c->mon || !client_surface(c)->mapped)
 		return;
-	c->bw = fullscreen ? 0 : borderpx;
 	client_set_fullscreen(c, fullscreen);
 
 	if (fullscreen) {

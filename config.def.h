@@ -155,7 +155,7 @@ static const char *termcmd[]      = { TERMINAL, NULL };
 static const char *menucmd[]      = { "fuzzel", NULL };
 static const char *browser[]      = { "firefox", NULL };
 //static const char *file_manager[] = { TERMINAL, "-w", "850x600", "-a", "ranger", "-e", "ranger", NULL };
-static const char *file_manager[] = { TERMINAL, "-w", "850x600", "-a", "yazi", "-e", "yazi", NULL };
+static const char *file_manager[] = { TERMINAL, "-w", "850x600", "-a", "yazi", "-o", "main.resize-by-cells=no", "-e", "yazi", NULL };
 static const char *powermenu[]    = { "fuzzel-powermenu", NULL };
 //static const char *network[]      = { "networkmanager_dmenu", "--config", "~/.config/networkmanager-dmenu/fuzzel.ini", NULL };
 //static const char *bluetooth[]    = { "DMENU_BLUETOOTH_LAUNCHER='fuzzel --dmenu --minimal-lines'", "dmenu-bluetooth", NULL };
