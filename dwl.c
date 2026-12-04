@@ -689,7 +689,7 @@ applygeom(Client *c)
 			.area = { c->bw, c->bw, c->geom.width - 2 * c->bw, c->geom.height - 2 * c->bw },
 			.corners = corner_radii_all(radius) });
 
-	wlr_scene_node_set_enabled(&c->shadow->node, shadow_sigma && !c->isfullscreen);
+	wlr_scene_node_set_enabled(&c->shadow->node, shadow_sigma && decorated(c));
 	wlr_scene_shadow_set_size(c->shadow, c->geom.width + 2 * shadow_sigma,
 			c->geom.height + 2 * shadow_sigma);
 	wlr_scene_shadow_set_corner_radius(c->shadow, outer);
