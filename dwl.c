@@ -93,7 +93,8 @@
 #define LISTEN(E, L, H)         wl_signal_add((E), ((L)->notify = (H), (L)))
 #define LISTEN_STATIC(E, H)     do { struct wl_listener *_l = ecalloc(1, sizeof(*_l)); _l->notify = (H); wl_signal_add((E), _l); } while (0)
 #define TEXTW(mon, text)        (drwl_font_getwidth(mon->drw, text) + mon->lrpad)
-#define STATUS_BLOCK_COUNT 6
+#define STATUS_BLOCK_LIMIT 32
+#define STATUS_BLOCK_NAME 31
 
 /* enums */
 enum { SchemeNorm, SchemeSel, SchemeUrg }; /* color schemes */
@@ -248,7 +249,9 @@ struct Monitor {
 		int real_width, real_height; /* non-scaled */
 		float scale;
 		int status_left;
-		int block_edge[STATUS_BLOCK_COUNT + 1];
+		int block_edge[STATUS_BLOCK_LIMIT + 1];
+		char block_name[STATUS_BLOCK_LIMIT][STATUS_BLOCK_NAME + 1];
+		size_t block_count;
 		bool has_blocks;
 	} b; /* bar area */
 	struct wlr_box w; /* window area, layout-relative */
@@ -535,8 +538,13 @@ static int transaction_waiting;
 static struct wl_array ghosts; /* struct wlr_scene_node *, unmapped clients */
 static struct wl_array offmons; /* char *, names of outputs turned off by clients */
 
-static char stext[512] = "dwl-"VERSION;
-static char *status_blocks[STATUS_BLOCK_COUNT];
+static char stext[4096] = "dwl-"VERSION;
+static struct {
+	const char *name;
+	const char *text;
+} status_blocks[STATUS_BLOCK_LIMIT];
+static size_t status_count;
+static bool status_has_blocks;
 static struct wl_event_source *status_event_source;
 static int status_fd = -1;
 static bool status_pending;
@@ -1001,7 +1009,7 @@ buttonpress(struct wl_listener *listener, void *data)
 	struct wlr_box geom;
 	const Button *b;
 	const char *action, *number;
-	char index[16], margin[16];
+	char margin[16];
 	int right;
 
 	wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
@@ -1034,7 +1042,7 @@ buttonpress(struct wl_listener *listener, void *data)
 			else if (cx >= selmon->b.status_left) {
 				click = ClkStatus;
 				if (selmon->b.has_blocks) {
-					for (i = 0; i < STATUS_BLOCK_COUNT; i++) {
+					for (i = 0; i < selmon->b.block_count; i++) {
 						if (cx >= selmon->b.block_edge[i] && cx < selmon->b.block_edge[i + 1]) {
 							block = (int)i;
 							break;
@@ -1060,11 +1068,10 @@ buttonpress(struct wl_listener *listener, void *data)
 			number = event->button == BTN_LEFT ? "1" : event->button == BTN_MIDDLE ? "2" :
 					event->button == BTN_RIGHT ? "3" : NULL;
 			if (block >= 0 && action && number && !CLEANMASK(mods)) {
-				snprintf(index, sizeof(index), "%d", block);
 				right = selmon->b.width - selmon->b.block_edge[block + 1];
 				snprintf(margin, sizeof(margin), "%d",
 						(int)((int64_t)right * selmon->b.real_width / selmon->b.width));
-				spawn(&(Arg){.v = (const char *[]){ action, index, number,
+				spawn(&(Arg){.v = (const char *[]){ action, selmon->b.block_name[block], number,
 						selmon->wlr_output->name, margin,
 						topbar ? "top-right" : "bottom-right", NULL }});
 			}
@@ -2179,7 +2186,7 @@ void
 drawbar(Monitor *m)
 {
 	int x, w, tw = 0;
-	int widths[STATUS_BLOCK_COUNT];
+	int widths[STATUS_BLOCK_LIMIT];
 	int boxs = m->drw->font->height / 9;
 	int boxw = m->drw->font->height / 6 + 2;
 	uint32_t i, occ = 0, urg = 0;
@@ -2193,23 +2200,26 @@ drawbar(Monitor *m)
 
 	m->b.status_left = m->b.width;
 	m->b.has_blocks = false;
+	m->b.block_count = 0;
 	/* Draw status first so it can be overdrawn by tags later. */
 	if (m == selmon) { /* status is only drawn on selected monitor */
 		drwl_setscheme(m->drw, colors[SchemeNorm]);
 		tw = 2; /* right padding */
-		if (status_blocks[0]) {
-			for (i = 0; i < STATUS_BLOCK_COUNT; i++) {
-				widths[i] = drwl_font_getwidth(m->drw, status_blocks[i]);
+		if (status_has_blocks) {
+			for (i = 0; i < status_count; i++) {
+				widths[i] = drwl_font_getwidth(m->drw, status_blocks[i].text);
 				tw += widths[i];
 			}
 			x = m->b.width - tw;
-			for (i = 0; i < STATUS_BLOCK_COUNT; i++) {
+			for (i = 0; i < status_count; i++) {
 				m->b.block_edge[i] = x;
+				strcpy(m->b.block_name[i], status_blocks[i].name);
 				if (widths[i])
-					drwl_text(m->drw, x, 0, widths[i], m->b.height, 0, status_blocks[i], 0);
+					drwl_text(m->drw, x, 0, widths[i], m->b.height, 0, status_blocks[i].text, 0);
 				x += widths[i];
 			}
-			m->b.block_edge[STATUS_BLOCK_COUNT] = x;
+			m->b.block_edge[status_count] = x;
+			m->b.block_count = status_count;
 			drwl_rect(m->drw, x, 0, 2, m->b.height, 1, 1);
 			m->b.has_blocks = true;
 		} else {
@@ -3920,14 +3930,53 @@ startstatus(void *data)
 		close(fds[0]);
 }
 
+static char *
+statusfield(char **rest)
+{
+	char *field = *rest;
+	char *end;
+
+	if (field && (end = strchr(field, '\t'))) {
+		*end = '\0';
+		*rest = end + 1;
+	} else {
+		*rest = NULL;
+	}
+	return field;
+}
+
+static void
+parsestatus(char *line)
+{
+	char *rest, *name, *label;
+	size_t count = 0;
+
+	strcpy(stext, line);
+	status_count = 0;
+	status_has_blocks = line[0] == '\037';
+	if (!status_has_blocks || !stext[1])
+		return;
+
+	rest = stext + 1;
+	while (rest && count < STATUS_BLOCK_LIMIT) {
+		name = statusfield(&rest);
+		label = statusfield(&rest);
+		if (!label || !*name || strlen(name) > STATUS_BLOCK_NAME)
+			return;
+		status_blocks[count].name = name;
+		status_blocks[count++].text = label;
+	}
+	if (!rest)
+		status_count = count;
+}
+
 int
 statusin(int fd, unsigned int mask, void *data)
 {
 	static char line[sizeof(stext)];
 	static size_t used;
 	static bool overflow;
-	char input[512], *field, *separator;
-	size_t fields;
+	char input[sizeof(stext)];
 	ssize_t i;
 	ssize_t n;
 	bool updated = false;
@@ -3958,21 +4007,7 @@ statusin(int fd, unsigned int mask, void *data)
 		}
 		if (!overflow) {
 			line[used] = '\0';
-			strcpy(stext, line);
-			status_blocks[0] = NULL;
-			if (stext[0] == '\036') {
-				/* A record separator introduces six tab-delimited blocks. */
-				field = stext + 1;
-				for (fields = 0; fields < STATUS_BLOCK_COUNT && field; fields++) {
-					status_blocks[fields] = field;
-					separator = strchr(field, '\t');
-					if (separator)
-						*separator = '\0';
-					field = separator ? separator + 1 : NULL;
-				}
-				if (fields != STATUS_BLOCK_COUNT || field)
-					status_blocks[0] = NULL;
-			}
+			parsestatus(line);
 			updated = true;
 		}
 		used = 0;
