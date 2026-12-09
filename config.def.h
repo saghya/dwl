@@ -166,7 +166,8 @@ static const char *powermenu[]    = { "fuzzel-powermenu", NULL };
 static const char *network[]      = { "fuzzel-network", NULL };
 static const char *bluetooth[]    = { "fuzzel-bluetooth", NULL };
 //static const char *passmenu[]     = { "passmenu", "-m", dmenumon, NULL };
-static const char *screenshot[]   = { "fuzzel-screenshot", NULL };
+static const char *screenshot_full[] = { "screenshot", "full", NULL };
+static const char *screenshot_area[] = { "screenshot", "area", NULL };
 static const char *todo[]         = { "fuzzel-todo", NULL };
 static const char *vpn[]          = { "fuzzel-vpn", NULL };
 //static const char *xrandr[]       = { "dmenu-xrandr", "-m", dmenumon, NULL };
@@ -211,9 +212,8 @@ static const Key keys[] = {
     { MODKEY,                    XKB_KEY_x,           spawn,            {.v = powermenu } },
     { MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_n,           spawn,            {.v = network } },
     { MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_b,           spawn,            {.v = bluetooth } },
-    { 0,                         XKB_KEY_Print,       spawn,            SHCMD("(grim - | tee /tmp/pic-full-\"$(date '+%y%m%d-%H%M-%S').png\" | wl-copy --type image/png) && notify-send -t 1000 \"Screenshot saved to /tmp\"") },
-	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_s,           spawn,            SHCMD("(grim -g \"$(slurp)\" - | tee /tmp/pic-selected-\"$(date '+%y%m%d-%H%M-%S').png\" | wl-copy --type image/png) && notify-send -t 1000 \"Screenshot saved to /tmp\"") },
-    //{ 0,                         XKB_KEY_Print,       spawn,            {.v = screenshot } },
+    { 0,                         XKB_KEY_Print,       spawn,            {.v = screenshot_full } },
+	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_s,           spawn,            {.v = screenshot_area } },
     { MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_t,           spawn,            {.v = todo } },
     { MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_v,           spawn,            {.v = vpn } },
     { 0,                         XKB_KEY_XF86AudioRaiseVolume,      spawn,    SHCMD("volume-control up") },
