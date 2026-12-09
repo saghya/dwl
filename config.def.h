@@ -45,11 +45,18 @@ static char *tags[TAGCOUNT] = { ".", ".", ".", ".", "." };
 /* logging */
 static int log_level = WLR_ERROR;
 
+/* Browser executable, Wayland app ID, and commands. */
+#define BROWSER "firefox"
+#define BROWSER_APP_ID "firefox"
+static const char preload_app_id[] = BROWSER_APP_ID;
+static const char *const preloadcmd[] = { BROWSER, "--new-window", "about:blank", NULL };
+static const char *const browser[] = { BROWSER, "--new-window", "about:newtab", NULL };
+
 static const Rule rules[] = {
 	/* app_id             title       tags mask     isfloating   monitor */
 	//{ "Gimp_EXAMPLE",     NULL,       0,            1,           -1 }, /* Start on currently visible tags floating, not tiled */
 	//{ "firefox_EXAMPLE",  NULL,       1 << 8,       0,           -1 }, /* Start on ONLY tag "9" */
-    { "firefox",          NULL,       1 << 1,       0,           -1 },
+    { BROWSER_APP_ID,     NULL,       1 << 1,       0,           -1 },
     { "zathura",          NULL,       1 << 2,       0,           -1 },
     { "pavucontrol",      NULL,         0,          1,           -1 },
     { "pcmanfm",          NULL,         0,          1,           -1 },
@@ -153,7 +160,6 @@ static const enum libinput_config_tap_button_map button_map = LIBINPUT_CONFIG_TA
 /* commands */
 static const char *termcmd[]      = { TERMINAL, NULL };
 static const char *menucmd[]      = { "fuzzel", NULL };
-static const char *browser[]      = { "firefox", NULL };
 //static const char *file_manager[] = { TERMINAL, "-w", "850x600", "-a", "ranger", "-e", "ranger", NULL };
 static const char *file_manager[] = { TERMINAL, "-w", "850x600", "-a", "yazi", "-o", "main.resize-by-cells=no", "-e", "yazi", NULL };
 static const char *powermenu[]    = { "fuzzel-powermenu", NULL };
@@ -203,8 +209,8 @@ static const Key keys[] = {
 	{ MODKEY,                    XKB_KEY_b,           spawn,            {.v = browser} },
     { MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_Return,      spawn,            {.v = file_manager } },
     { MODKEY,                    XKB_KEY_x,           spawn,            {.v = powermenu } },
-    { MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_n,           spawn,            SHCMD("PATH=\"$HOME/.local/scripts/wayland/blocks:$PATH\" networkmanager_dmenu --config ~/.config/networkmanager-dmenu/fuzzel.ini") },
-    { MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_b,           spawn,            SHCMD("PATH=\"$HOME/.local/scripts/wayland/blocks:$PATH\" DMENU_BLUETOOTH_LAUNCHER='fuzzel --dmenu' dmenu-bluetooth") },
+    { MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_n,           spawn,            SHCMD("networkmanager_dmenu --config ~/.config/networkmanager-dmenu/fuzzel.ini") },
+    { MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_b,           spawn,            SHCMD("DMENU_BLUETOOTH_LAUNCHER='fuzzel --dmenu --minimal-lines' dmenu-bluetooth") },
     { 0,                         XKB_KEY_Print,       spawn,            SHCMD("(grim - | tee /tmp/pic-full-\"$(date '+%y%m%d-%H%M-%S').png\" | wl-copy --type image/png) && notify-send -t 1000 \"Screenshot saved to /tmp\"") },
 	{ MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_s,           spawn,            SHCMD("(grim -g \"$(slurp)\" - | tee /tmp/pic-selected-\"$(date '+%y%m%d-%H%M-%S').png\" | wl-copy --type image/png) && notify-send -t 1000 \"Screenshot saved to /tmp\"") },
     //{ 0,                         XKB_KEY_Print,       spawn,            {.v = screenshot } },

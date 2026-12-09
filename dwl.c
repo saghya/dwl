@@ -1,7 +1,6 @@
 /*
  * See LICENSE file for copyright and license details.
  */
-#include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
 #include <libinput.h>
@@ -93,8 +92,6 @@
 #define LISTEN(E, L, H)         wl_signal_add((E), ((L)->notify = (H), (L)))
 #define LISTEN_STATIC(E, H)     do { struct wl_listener *_l = ecalloc(1, sizeof(*_l)); _l->notify = (H); wl_signal_add((E), _l); } while (0)
 #define TEXTW(mon, text)        (drwl_font_getwidth(mon->drw, text) + mon->lrpad)
-#define STATUS_BLOCK_LIMIT 32
-#define STATUS_BLOCK_NAME 31
 
 /* enums */
 enum { SchemeNorm, SchemeSel, SchemeUrg }; /* color schemes */
@@ -248,11 +245,6 @@ struct Monitor {
 		int width, height;
 		int real_width, real_height; /* non-scaled */
 		float scale;
-		int status_left;
-		int block_edge[STATUS_BLOCK_LIMIT + 1];
-		char block_name[STATUS_BLOCK_LIMIT][STATUS_BLOCK_NAME + 1];
-		size_t block_count;
-		bool has_blocks;
 	} b; /* bar area */
 	struct wlr_box w; /* window area, layout-relative */
 	struct wl_list layers[4]; /* LayerSurface.link */
@@ -436,8 +428,8 @@ static void setup(void);
 static struct wlr_scene_node *snapshot(struct wlr_scene_node *node,
 		struct wlr_scene_tree *parent, void *data);
 static void spawn(const Arg *arg);
+static pid_t spawncmd(const char *const *cmd);
 static void startdrag(struct wl_listener *listener, void *data);
-static void startstatus(void *data);
 static int statusin(int fd, unsigned int mask, void *data);
 static void tag(const Arg *arg);
 static void tagmon(const Arg *arg);
@@ -470,6 +462,7 @@ static void zoom(const Arg *arg);
 
 /* variables */
 static pid_t child_pid = -1;
+static pid_t preload_pid = -1;
 static int locked;
 static Client *focused_client;
 static struct wl_display *dpy;
@@ -538,16 +531,8 @@ static int transaction_waiting;
 static struct wl_array ghosts; /* struct wlr_scene_node *, unmapped clients */
 static struct wl_array offmons; /* char *, names of outputs turned off by clients */
 
-static char stext[4096] = "dwl-"VERSION;
-static struct {
-	const char *name;
-	const char *text;
-} status_blocks[STATUS_BLOCK_LIMIT];
-static size_t status_count;
-static bool status_has_blocks;
+static char stext[256];
 static struct wl_event_source *status_event_source;
-static int status_fd = -1;
-static bool status_pending;
 
 static const struct wlr_buffer_impl buffer_impl = {
     .destroy = bufdestroy,
@@ -726,14 +711,10 @@ applyrules(Client *c)
 {
 	/* rule matching */
 	const char *appid, *title;
-	const char wiremix_prefix[] = "wiremix-status-";
-	char *output;
-	long margin;
-	struct wlr_box popup;
 	uint32_t newtags = 0;
 	int i;
 	const Rule *r;
-	Monitor *mon = selmon, *m, *popup_mon = NULL;
+	Monitor *mon = selmon, *m;
 
 	appid = client_get_appid(c);
 	title = client_get_title(c);
@@ -751,29 +732,21 @@ applyrules(Client *c)
 		}
 	}
 
-	if (c->type == XDGShell && !strncmp(appid, wiremix_prefix, sizeof(wiremix_prefix) - 1)) {
-		margin = strtol(appid + sizeof(wiremix_prefix) - 1, &output, 10);
-		if (*output == '-' && margin >= 0 && margin <= INT_MAX) {
-			wl_list_for_each(m, &mons, link) {
-				if (m->wlr_output->enabled && !strcmp(m->wlr_output->name, output + 1)) {
-					mon = popup_mon = m;
-					c->isfloating = 1;
-					break;
-				}
-			}
+	if (preload_pid > 0 && c->type == XDGShell && strstr(appid, preload_app_id)) {
+		pid_t pid;
+		wl_client_get_credentials(wl_resource_get_client(c->surface.xdg->resource),
+				&pid, NULL, NULL);
+		if (pid == preload_pid) {
+			/* Keep the preload off all selectable tags. */
+			newtags = 1u << TAGCOUNT;
+			/* Rules run at initial commit and again when the window maps. */
+			if (client_surface(c)->mapped)
+				preload_pid = -1;
 		}
 	}
 
 	c->isfloating |= client_is_float_type(c);
 	setmon(c, mon, newtags);
-	if (popup_mon && client_surface(c)->mapped) {
-		popup = c->geom;
-		popup.x = popup_mon->w.x + (int)MAX(0L, (long)popup_mon->w.width - margin - popup.width);
-		popup.y = popup_mon->w.y;
-		if (!topbar)
-			popup.y += MAX(0, popup_mon->w.height - popup.height);
-		resize(c, popup, 0);
-	}
 }
 
 void
@@ -819,11 +792,7 @@ arrangelayer(Monitor *m, struct wl_list *list, struct wlr_box *usable_area, int 
 		if (exclusive != (layer_surface->current.exclusive_zone > 0))
 			continue;
 
-		/* Status menus stay inside the work area even if the launcher requests
-		 * an exclusive zone of -1, which normally lets it cover the bar. */
-		wlr_scene_layer_surface_v1_configure(l->scene_layer,
-				!strcmp(layer_surface->namespace, "dwl-status-menu") ? usable_area : &full_area,
-				usable_area);
+		wlr_scene_layer_surface_v1_configure(l->scene_layer, &full_area, usable_area);
 		wlr_scene_node_set_position(&l->popups->node, l->scene->node.x, l->scene->node.y);
 	}
 }
@@ -995,7 +964,6 @@ void
 buttonpress(struct wl_listener *listener, void *data)
 {
 	unsigned int i = 0, x = 0;
-	int block = -1;
 	double cx;
 	unsigned int click;
 	struct wlr_pointer_button_event *event = data;
@@ -1008,9 +976,6 @@ buttonpress(struct wl_listener *listener, void *data)
 	LayerSurface *l = NULL;
 	struct wlr_box geom;
 	const Button *b;
-	const char *action, *number;
-	char margin[16];
-	int right;
 
 	wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
 
@@ -1030,7 +995,7 @@ buttonpress(struct wl_listener *listener, void *data)
 			(node = wlr_scene_node_at(&layers[LyrBottom]->node, cursor->x, cursor->y, NULL, NULL)) &&
 			node->type == WLR_SCENE_NODE_BUFFER &&
 			(buffer = wlr_scene_buffer_from_node(node)) && buffer == selmon->scene_buffer) {
-			cx = (cursor->x - selmon->m.x) * selmon->b.width / selmon->b.real_width;
+			cx = (cursor->x - selmon->m.x) * selmon->wlr_output->scale;
 			do
 				x += TEXTW(selmon, tags[i]);
 			while (cx >= x && ++i < LENGTH(tags));
@@ -1039,16 +1004,8 @@ buttonpress(struct wl_listener *listener, void *data)
 				arg.ui = 1 << i;
 			} else if (cx < x + TEXTW(selmon, selmon->ltsymbol))
 				click = ClkLtSymbol;
-			else if (cx >= selmon->b.status_left) {
+			else if (cx > selmon->b.width - (TEXTW(selmon, stext) - selmon->lrpad + 2)) {
 				click = ClkStatus;
-				if (selmon->b.has_blocks) {
-					for (i = 0; i < selmon->b.block_count; i++) {
-						if (cx >= selmon->b.block_edge[i] && cx < selmon->b.block_edge[i + 1]) {
-							block = (int)i;
-							break;
-						}
-					}
-				}
 			} else
 				click = ClkTitle;
 		}
@@ -1063,20 +1020,6 @@ buttonpress(struct wl_listener *listener, void *data)
 
 		keyboard = wlr_seat_get_keyboard(seat);
 		mods = keyboard ? wlr_keyboard_get_modifiers(keyboard) : 0;
-		if (click == ClkStatus && selmon->b.has_blocks) {
-			action = getenv("DWL_BLOCK_ACTION");
-			number = event->button == BTN_LEFT ? "1" : event->button == BTN_MIDDLE ? "2" :
-					event->button == BTN_RIGHT ? "3" : NULL;
-			if (block >= 0 && action && number && !CLEANMASK(mods)) {
-				right = selmon->b.width - selmon->b.block_edge[block + 1];
-				snprintf(margin, sizeof(margin), "%d",
-						(int)((int64_t)right * selmon->b.real_width / selmon->b.width));
-				spawn(&(Arg){.v = (const char *[]){ action, selmon->b.block_name[block], number,
-						selmon->wlr_output->name, margin,
-						topbar ? "top-right" : "bottom-right", NULL }});
-			}
-			return;
-		}
 		for (b = buttons; b < END(buttons); b++) {
 			if (CLEANMASK(mods) == CLEANMASK(b->mod) && event->button == b->button && click == b->click && b->func) {
 				b->func(click == ClkTagBar && b->arg.i == 0 ? &arg : &b->arg);
@@ -1279,10 +1222,6 @@ cleanup(void)
 {
 	char **name;
 
-	if (status_fd >= 0) {
-		wl_event_source_remove(status_event_source);
-		close(status_fd);
-	}
 	cleanuplisteners();
 #ifdef XWAYLAND
 	wlr_xwayland_destroy(xwayland);
@@ -2186,7 +2125,6 @@ void
 drawbar(Monitor *m)
 {
 	int x, w, tw = 0;
-	int widths[STATUS_BLOCK_LIMIT];
 	int boxs = m->drw->font->height / 9;
 	int boxw = m->drw->font->height / 6 + 2;
 	uint32_t i, occ = 0, urg = 0;
@@ -2198,35 +2136,11 @@ drawbar(Monitor *m)
 	if (!(buf = bufmon(m)))
 		return;
 
-	m->b.status_left = m->b.width;
-	m->b.has_blocks = false;
-	m->b.block_count = 0;
-	/* Draw status first so it can be overdrawn by tags later. */
+	/* draw status first so it can be overdrawn by tags later */
 	if (m == selmon) { /* status is only drawn on selected monitor */
 		drwl_setscheme(m->drw, colors[SchemeNorm]);
-		tw = 2; /* right padding */
-		if (status_has_blocks) {
-			for (i = 0; i < status_count; i++) {
-				widths[i] = drwl_font_getwidth(m->drw, status_blocks[i].text);
-				tw += widths[i];
-			}
-			x = m->b.width - tw;
-			for (i = 0; i < status_count; i++) {
-				m->b.block_edge[i] = x;
-				strcpy(m->b.block_name[i], status_blocks[i].name);
-				if (widths[i])
-					drwl_text(m->drw, x, 0, widths[i], m->b.height, 0, status_blocks[i].text, 0);
-				x += widths[i];
-			}
-			m->b.block_edge[status_count] = x;
-			m->b.block_count = status_count;
-			drwl_rect(m->drw, x, 0, 2, m->b.height, 1, 1);
-			m->b.has_blocks = true;
-		} else {
-			tw += drwl_font_getwidth(m->drw, stext);
-			drwl_text(m->drw, m->b.width - tw, 0, tw, m->b.height, 0, stext, 0);
-		}
-		m->b.status_left = m->b.width - tw;
+		tw = TEXTW(m, stext) - m->lrpad + 2; /* 2px right padding */
+		drwl_text(m->drw, m->b.width - tw, 0, tw, m->b.height, 0, stext, 0);
 	}
 
 	wl_list_for_each(c, &clients, link) {
@@ -3207,9 +3121,7 @@ rendermon(struct wl_listener *listener, void *data)
 		return;
 	}
 
-	if (wlr_scene_output_commit(m->scene_output, NULL) && status_pending
-			&& wl_event_loop_add_idle(event_loop, startstatus, NULL))
-		status_pending = false;
+	wlr_scene_output_commit(m->scene_output, NULL);
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	wlr_scene_output_send_frame_done(m->scene_output, &now);
 }
@@ -3326,6 +3238,9 @@ run(char *startup_cmd)
 	 * master, etc */
 	if (!wlr_backend_start(backend))
 		die("startup: backend_start");
+
+	if (getenv("DWL_PRELOAD"))
+		preload_pid = spawncmd(preloadcmd);
 
 	/* Now that the socket exists and the backend is started, run the startup command */
 	if (startup_cmd) {
@@ -3530,7 +3445,6 @@ setsel(struct wl_listener *listener, void *data)
 void
 setup(void)
 {
-	const char *status_command = getenv("DWL_STATUS_FEED");
 	int drm_fd, i, sig[] = {SIGCHLD, SIGINT, SIGTERM, SIGPIPE};
 	struct sigaction sa = {.sa_flags = SA_RESTART, .sa_handler = handlesig};
 	sigemptyset(&sa.sa_mask);
@@ -3764,12 +3678,8 @@ setup(void)
 
 	drwl_init();
 
-	status_pending = status_command && *status_command;
-	if (status_pending)
-		stext[0] = '\0';
-	else
-		status_event_source = wl_event_loop_add_fd(event_loop,
-			STDIN_FILENO, WL_EVENT_READABLE, statusin, NULL);
+	status_event_source = wl_event_loop_add_fd(wl_display_get_event_loop(dpy),
+		STDIN_FILENO, WL_EVENT_READABLE, statusin, NULL);
 
 	input_method_manager = wlr_input_method_manager_v2_create(dpy);
 	text_input_manager = wlr_text_input_manager_v3_create(dpy);
@@ -3873,14 +3783,23 @@ snapshot(struct wlr_scene_node *node, struct wlr_scene_tree *parent, void *data)
 void
 spawn(const Arg *arg)
 {
-	if (fork() == 0) {
+	spawncmd(arg->v);
+}
+
+pid_t
+spawncmd(const char *const *cmd)
+{
+	pid_t pid = fork();
+
+	if (pid == 0) {
 		close(STDIN_FILENO);
 		open("/dev/null", O_RDWR);
 		dup2(STDERR_FILENO, STDOUT_FILENO);
 		setsid();
-		execvp(((char **)arg->v)[0], (char **)arg->v);
-		die("dwl: execvp %s failed:", ((char **)arg->v)[0]);
+		execvp(cmd[0], (char *const *)cmd);
+		die("dwl: execvp %s failed:", cmd[0]);
 	}
+	return pid;
 }
 
 void
@@ -3893,128 +3812,27 @@ startdrag(struct wl_listener *listener, void *data)
 		drag->icon->data = &wlr_scene_drag_icon_create(drag_icon, drag->icon)->node;
 }
 
-void
-startstatus(void *data)
-{
-	const char *command = getenv("DWL_STATUS_FEED");
-	char owner[32];
-	int fds[2];
-	pid_t pid;
-
-	if (pipe(fds) < 0) {
-		wlr_log_errno(WLR_ERROR, "could not create status pipe");
-		return;
-	}
-	snprintf(owner, sizeof(owner), "%ld", (long)getpid());
-	if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) < 0 || (pid = fork()) < 0) {
-		wlr_log_errno(WLR_ERROR, "could not start status feed");
-		close(fds[0]);
-		close(fds[1]);
-		return;
-	}
-	if (pid == 0) {
-		close(fds[0]);
-		if (fds[1] != STDOUT_FILENO) {
-			if (dup2(fds[1], STDOUT_FILENO) < 0)
-				_exit(1);
-			close(fds[1]);
-		}
-		execl(command, command, "--status-stream", owner, (char *)NULL);
-		_exit(127);
-	}
-	close(fds[1]);
-	if ((status_event_source = wl_event_loop_add_fd(event_loop,
-				fds[0], WL_EVENT_READABLE, statusin, NULL)))
-		status_fd = fds[0];
-	else
-		close(fds[0]);
-}
-
-static char *
-statusfield(char **rest)
-{
-	char *field = *rest;
-	char *end;
-
-	if (field && (end = strchr(field, '\t'))) {
-		*end = '\0';
-		*rest = end + 1;
-	} else {
-		*rest = NULL;
-	}
-	return field;
-}
-
-static void
-parsestatus(char *line)
-{
-	char *rest, *name, *label;
-	size_t count = 0;
-
-	strcpy(stext, line);
-	status_count = 0;
-	status_has_blocks = line[0] == '\037';
-	if (!status_has_blocks || !stext[1])
-		return;
-
-	rest = stext + 1;
-	while (rest && count < STATUS_BLOCK_LIMIT) {
-		name = statusfield(&rest);
-		label = statusfield(&rest);
-		if (!label || !*name || strlen(name) > STATUS_BLOCK_NAME)
-			return;
-		status_blocks[count].name = name;
-		status_blocks[count++].text = label;
-	}
-	if (!rest)
-		status_count = count;
-}
-
 int
 statusin(int fd, unsigned int mask, void *data)
 {
-	static char line[sizeof(stext)];
-	static size_t used;
-	static bool overflow;
-	char input[sizeof(stext)];
-	ssize_t i;
+	char status[256];
 	ssize_t n;
-	bool updated = false;
 
-	n = read(fd, input, sizeof(input));
-	if (n < 0 && (errno == EAGAIN || errno == EINTR) && !(mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)))
-		return 0;
-	if (n <= 0) {
+	if (mask & WL_EVENT_ERROR)
+		die("status in event error");
+	if (mask & WL_EVENT_HANGUP)
 		wl_event_source_remove(status_event_source);
-		status_event_source = NULL;
-		if (fd == status_fd) {
-			close(status_fd);
-			status_fd = -1;
-		}
-	}
-	/* EOF also terminates a final line written without a newline. */
-	if (n == 0 && used) {
-		input[0] = '\n';
-		n = 1;
-	}
-	for (i = 0; i < n; i++) {
-		if (input[i] != '\n') {
-			if (used < sizeof(line) - 1)
-				line[used++] = input[i];
-			else
-				overflow = true;
-			continue;
-		}
-		if (!overflow) {
-			line[used] = '\0';
-			parsestatus(line);
-			updated = true;
-		}
-		used = 0;
-		overflow = false;
-	}
-	if (updated)
-		drawbars();
+
+	n = read(fd, status, sizeof(status) - 1);
+	if (n < 0 && errno != EWOULDBLOCK)
+		die("read:");
+
+	status[n] = '\0';
+	status[strcspn(status, "\n")] = '\0';
+
+	strncpy(stext, status, sizeof(stext));
+	drawbars();
+
 	return 0;
 }
 
@@ -4441,6 +4259,8 @@ updatemons(struct wl_listener *listener, void *data)
 		}
 	}
 
+	if (stext[0] == '\0')
+		strncpy(stext, "dwl-"VERSION, sizeof(stext));
 	wl_list_for_each(m, &mons, link) {
 		updatebar(m);
 		drawbar(m);
